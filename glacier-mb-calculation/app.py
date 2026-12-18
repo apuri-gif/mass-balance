@@ -427,8 +427,8 @@ def main():
 
 
         for idx, code in enumerate(NOTEBOOK_CELLS):
-        print(f"START workflow step {idx + 1} of {len(NOTEBOOK_CELLS)}", flush=True)
-        status.write(f"Running cell {idx + 1} of {len(NOTEBOOK_CELLS)}")
+            print(f"START workflow step {idx + 1} of {len(NOTEBOOK_CELLS)}", flush=True)
+            status.write(f"Running cell {idx + 1} of {len(NOTEBOOK_CELLS)}")
             stdout_buf = io.StringIO()
             prev_figs = set(plt.get_fignums())
 
