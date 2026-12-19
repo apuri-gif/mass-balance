@@ -394,55 +394,75 @@ plt.show()
 # %% [cell 11]
 
 
+
 # %% [cell 12]
-with rasterio.open(raster_file) as src:
-    if geo_gdf1.crs != src.crs:
-        raise ValueError(
-            f"geo_gdf1 CRS {geo_gdf1.crs} does not match raster CRS {src.crs}. "
-            "Stopping to avoid wrong raster sampling."
+
+import gc
+from rasterio.windows import Window
+
+# Release unused IDW interpolation arrays
+for name in (
+    "grid_xx", "grid_yy", "grid_points",
+    "neighbors_idx", "interp_z", "grid_valid",
+    "grid_x", "grid_y", "z_valid"
+):
+    globals().pop(name, None)
+
+gc.collect()
+
+def correct_dem_for_year(point_gdf, output_path):
+    with rasterio.open(raster_file) as src:
+        if point_gdf.crs != src.crs:
+            raise ValueError("dGPS and DEM CRS do not match.")
+
+        coordinates = [
+            (point.x, point.y)
+            for point in point_gdf.geometry
+        ]
+
+        point_gdf["raster_raw_value"] = [
+            val[0] for val in src.sample(coordinates)
+        ]
+
+        point_gdf["dgps_dem_diff"] = np.abs(
+            point_gdf["raster_raw_value"]
+            - point_gdf["Elevation"]
         )
 
-    coordinates = [(point.x, point.y) for point in geo_gdf1.geometry]
-    raster_values = list(src.sample(coordinates))
-    geo_gdf1['raster_raw_value'] = [val[0] for val in raster_values]
+        bias = np.mean(point_gdf["dgps_dem_diff"])
 
-    geo_gdf1['dgps_dem_diff'] = np.abs(geo_gdf1['raster_raw_value'] - geo_gdf1['Elevation'])
-    dgps_dem_diff_avg = np.mean(geo_gdf1['dgps_dem_diff'])
+        profile = src.profile.copy()
+        profile.update(dtype="float32")
 
-    from rasterio.plot import show
-    fig, ax = plt.subplots()
-    extent = [src.bounds[0], src.bounds[2], src.bounds[1], src.bounds[3]]
-    ax = rasterio.plot.show(src, extent=extent, ax=ax, cmap="pink")
-    geo_gdf1.plot(ax=ax)
-    ax.set_title('Raw Dem')
-    plt.close(fig)
-    profile = src.profile
-    data = src.read(1)
+        block_size = 512
 
-    corrected_dem_arr = data - dgps_dem_diff_avg
-    profile.update(dtype='float32')
+        with rasterio.open(output_path, "w", **profile) as dst:
+            for row in range(0, src.height, block_size):
+                for col in range(0, src.width, block_size):
+                    window = Window(
+                        col,
+                        row,
+                        min(block_size, src.width - col),
+                        min(block_size, src.height - row)
+                    )
 
-with rasterio.open(corrected_dem, "w", **profile) as dst:
-    dst.write(corrected_dem_arr.astype('float32'), 1)
+                    data = src.read(1, window=window)
+                    corrected = (data - bias).astype("float32")
 
-with rasterio.open(corrected_dem) as src:
-    if geo_gdf1.crs != src.crs:
-        raise ValueError(
-            f"geo_gdf1 CRS {geo_gdf1.crs} does not match corrected DEM CRS {src.crs}. "
-            "Stopping to avoid wrong raster sampling."
-        )
+                    dst.write(corrected, 1, window=window)
 
-    coordinates = [(point.x, point.y) for point in geo_gdf1.geometry]
-    raster_values = list(src.sample(coordinates))
-    geo_gdf1['raster_corr_value'] = [val[0] for val in raster_values]
+    with rasterio.open(output_path) as src:
+        point_gdf["raster_corr_value"] = [
+            val[0] for val in src.sample(coordinates)
+        ]
 
-    from rasterio.plot import show
-    fig, ax = plt.subplots()
-    extent = [src.bounds[0], src.bounds[2], src.bounds[1], src.bounds[3]]
-    ax = rasterio.plot.show(src, extent=extent, ax=ax, cmap="pink")
-    ax.set_title('Corr Dem')
-    geo_gdf1.plot(ax=ax)
-    plt.close(fig)
+    gc.collect()
+    return bias
+
+dgps_dem_diff_avg = correct_dem_for_year(
+    geo_gdf1, corrected_dem
+)
+
 # %% [cell 13]
 geo_gdf2.head(3)
 
@@ -551,54 +571,10 @@ elev_bins, area_per_class = classify_and_calculate_area(output_clipped_dem, elev
 mid_bins = plot_elevation_vs_area(elev_bins, area_per_class)
 
 # %% [cell 17]
-with rasterio.open(raster_file) as src:
-    if geo_gdf2.crs != src.crs:
-        raise ValueError(
-            f"geo_gdf2 CRS {geo_gdf2.crs} does not match raster CRS {src.crs}. "
-            "Stopping to avoid wrong raster sampling."
-        )
 
-    coordinates = [(point.x, point.y) for point in geo_gdf2.geometry]
-    raster_values = list(src.sample(coordinates))
-    geo_gdf2['raster_raw_value'] = [val[0] for val in raster_values]
-
-    geo_gdf2['dgps_dem_diff'] = np.abs(geo_gdf2['raster_raw_value'] - geo_gdf2['Elevation'])
-    dgps_dem_diff_avg1 = np.mean(geo_gdf2['dgps_dem_diff'])
-
-    from rasterio.plot import show
-    fig, ax = plt.subplots()
-    extent = [src.bounds[0], src.bounds[2], src.bounds[1], src.bounds[3]]
-    ax = rasterio.plot.show(src, extent=extent, ax=ax, cmap="pink")
-    geo_gdf2.plot(ax=ax)
-    ax.set_title('Raw Dem')
-    plt.close(fig)
-    profile = src.profile
-    data = src.read(1)
-
-    corrected_dem_arr1 = data - dgps_dem_diff_avg1
-    profile.update(dtype='float32')
-
-with rasterio.open(corrected_dem1, "w", **profile) as dst:
-    dst.write(corrected_dem_arr1.astype('float32'), 1)
-
-with rasterio.open(corrected_dem1) as src:
-    if geo_gdf2.crs != src.crs:
-        raise ValueError(
-            f"geo_gdf2 CRS {geo_gdf2.crs} does not match corrected DEM CRS {src.crs}. "
-            "Stopping to avoid wrong raster sampling."
-        )
-
-    coordinates = [(point.x, point.y) for point in geo_gdf2.geometry]
-    raster_values = list(src.sample(coordinates))
-    geo_gdf2['raster_corr_value'] = [val[0] for val in raster_values]
-
-    from rasterio.plot import show
-    fig, ax = plt.subplots()
-    extent = [src.bounds[0], src.bounds[2], src.bounds[1], src.bounds[3]]
-    ax = rasterio.plot.show(src, extent=extent, ax=ax, cmap="pink")
-    ax.set_title('Corr Dem')
-    geo_gdf2.plot(ax=ax)
-    plt.close(fig)
+dgps_dem_diff_avg1 = correct_dem_for_year(
+    geo_gdf2, corrected_dem1
+)
 
 # %% [cell 18]
 geo_gdf2['dem_corr'] = geo_gdf2['raster_raw_value'] - dgps_dem_diff_avg1
